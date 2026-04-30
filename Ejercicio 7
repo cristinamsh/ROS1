@@ -1,0 +1,98 @@
+#!/usr/bin/env python
+import rospy
+from ejercicios_turtlebot_ros1.srv import poligono, poligonoResponse
+from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
+from tf.transformations import euler_from_quaternion
+import math
+
+x = 0.0
+y = 0.0
+yaw = 0.0
+
+
+kp_lin = 0.4
+kp_ang = 1.2
+
+def odom_callback(msg):
+    global x, y, yaw
+
+    x = msg.pose.pose.position.x
+    y = msg.pose.pose.position.y
+
+    orient_q = msg.pose.pose.orientation
+    (_, _, yaw) = euler_from_quaternion([orient_q.x, orient_q.y, orient_q.z, orient_q.w])
+
+def avanzar(L, pub, rate):
+    global x, y
+    vel = Twist()
+
+    x0 = x
+    y0 = y
+
+    while not rospy.is_shutdown():
+        distancia = math.sqrt((x - x0)**2 + (y - y0)**2)
+        error = L - distancia
+        if error <= 0.01:
+            break
+        vel.linear.x = kp_lin * error
+        pub.publish(vel)
+        rate.sleep()
+
+    vel.linear.x = 0
+    pub.publish(vel)
+
+def girar(angulo_objetivo, pub, rate):
+    global yaw
+    vel = Twist()
+
+    yaw_inicial = yaw
+
+    while not rospy.is_shutdown():
+        delta = yaw - yaw_inicial
+        delta = math.atan2(math.sin(delta), math.cos(delta))
+        error = angulo_objetivo - delta
+
+        if abs(error) <= 0.01:
+            break
+
+        vel.angular.z = kp_ang * error
+        vel.linear.x = 0
+        pub.publish(vel)
+        rate.sleep()
+
+    vel.angular.z = 0
+    pub.publish(vel)
+
+def handle_poligono(req):
+    pub = rospy.Publisher('/cmd_vel', Twist, queue_size=10)
+    rate = rospy.Rate(10)
+
+    L = req.L
+    N = req.N
+
+    angulo = 2 * math.pi / N
+    distancia_total = 0.0
+
+    rospy.loginfo(f"Ejecutando polígono de {N} lados, L={L}")
+
+    for i in range(N):
+        rospy.loginfo(f"Lado {i+1}")
+        avanzar(L, pub, rate)
+        girar(angulo, pub, rate)
+        distancia_total += L
+
+    return poligonoResponse(distancia_total)
+
+def poligono_server():
+    rospy.init_node('poligono_server')
+
+    rospy.Subscriber('/odom', Odometry, odom_callback)
+    rospy.wait_for_message('/odom', Odometry)
+    rospy.Service('poligono', poligono, handle_poligono)
+
+    rospy.loginfo("Servidor listo:")
+    rospy.spin()
+
+if __name__ == "__main__":
+    poligono_server()
